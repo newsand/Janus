@@ -14,11 +14,8 @@ import (
 	"github.com/newsand/janus/internal/mailer"
 	"github.com/newsand/janus/internal/middleware"
 	"github.com/newsand/janus/internal/models"
-	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
-
-const BcryptCost = 12
 
 func RegisterRoutes(r *gin.RouterGroup) {
 	pwd := r.Group("/password")
@@ -107,14 +104,10 @@ func Reset(c *gin.Context) {
 		return
 	}
 
-	hash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), BcryptCost)
-	if err != nil {
-		logger.Error("Failed to hash password: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+	passwordHash, ok := users.HashPasswordOrRespond(c, req.NewPassword)
+	if !ok {
 		return
 	}
-
-	passwordHash := string(hash)
 	db.DB().Model(&models.User{}).Where("id = ?", recoverToken.UserID).Update("password_hash", passwordHash)
 
 	db.DB().Model(&recoverToken).Update("used_at", time.Now())

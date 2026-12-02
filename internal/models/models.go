@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/zeebo/blake3"
 	"gorm.io/gorm"
 )
 
@@ -118,6 +119,7 @@ type APIKey struct {
 	Audience     string     `gorm:"size:100;index;not null" json:"audience"`
 	AudienceType string     `gorm:"size:20;not null;default:'text'" json:"audience_type"`
 	KeyHash      string     `gorm:"size:64;uniqueIndex;not null" json:"-"`
+	HashAlg      string     `gorm:"size:10;not null;default:'sha256'" json:"-"`
 	ExpiresAt    *time.Time `json:"expires_at"`
 	RevokedAt    *time.Time `json:"revoked_at"`
 	CreatedAt    time.Time  `gorm:"autoCreateTime" json:"created_at"`
@@ -136,7 +138,28 @@ func GenerateOpaqueToken() string {
 	return hex.EncodeToString(b)
 }
 
+// Token hash algorithms recorded in api_keys.hash_alg.
+const (
+	HashAlgBLAKE3 = "blake3"
+	HashAlgSHA256 = "sha256"
+)
+
+// HashToken is the stored hash of an opaque token or API key: BLAKE3-256,
+// lowercase hex (64 chars).
 func HashToken(token string) string {
+	h := blake3.Sum256([]byte(token))
+	return hex.EncodeToString(h[:])
+}
+
+// LegacyHashToken is the SHA-256 hash used before the switch to BLAKE3. It is
+// only read (never written) until the transition ends.
+func LegacyHashToken(token string) string {
 	h := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(h[:])
+}
+
+// TokenHashCandidates returns the hashes a stored row may hold for token:
+// current (BLAKE3) first, then legacy (SHA-256). Lookups use token_hash IN ?.
+func TokenHashCandidates(token string) []string {
+	return []string{HashToken(token), LegacyHashToken(token)}
 }

@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"crypto/sha256"
 	"crypto/subtle"
 	"net/http"
 	"strings"
@@ -11,6 +10,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/newsand/janus/internal/config"
 	"github.com/newsand/janus/internal/logger"
+	"github.com/zeebo/blake3"
 )
 
 type Claims struct {
@@ -76,7 +76,7 @@ func ServiceKeyAuth() gin.HandlerFunc {
 		}
 		cfg := config.Get()
 
-		keyHash := sha256.Sum256([]byte(key))
+		keyHash := blake3.Sum256([]byte(key))
 		hashes := serviceKeyHashes(cfg.ServiceKeys)
 		valid := 0
 		for i := range hashes {
@@ -101,7 +101,7 @@ var (
 	serviceKeySums  [][32]byte
 )
 
-// serviceKeyHashes returns SHA-256 of the configured keys, recomputed only when the set changes.
+// serviceKeyHashes returns BLAKE3 of the configured keys, recomputed only when the set changes.
 // The presented key is still hashed on every request and compared in constant time.
 func serviceKeyHashes(keys []string) [][32]byte {
 	serviceKeyMu.Lock()
@@ -111,7 +111,7 @@ func serviceKeyHashes(keys []string) [][32]byte {
 	}
 	sums := make([][32]byte, len(keys))
 	for i, k := range keys {
-		sums[i] = sha256.Sum256([]byte(k))
+		sums[i] = blake3.Sum256([]byte(k))
 	}
 	serviceKeyCache = append([]string(nil), keys...)
 	serviceKeySums = sums
@@ -128,4 +128,11 @@ func sameStrings(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// RespondServerBusy aborts with 503 {"error":"server busy"} and Retry-After: 1,
+// the answer when the password-hash limiter has no free slot in time.
+func RespondServerBusy(c *gin.Context) {
+	c.Header("Retry-After", "1")
+	c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "server busy"})
 }

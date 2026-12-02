@@ -60,6 +60,7 @@ func CreateAPIKey(c *gin.Context) {
 		Audience:     req.Audience,
 		AudienceType: defaultAudienceType,
 		KeyHash:      models.HashToken(rawKey),
+		HashAlg:      models.HashAlgBLAKE3,
 		ExpiresAt:    expiresAt(req.ExpiresInDays),
 	}
 
