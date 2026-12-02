@@ -3,6 +3,7 @@ package twofa
 import (
 	"crypto/rand"
 	"encoding/base32"
+	"errors"
 	"net/http"
 	"time"
 
@@ -13,7 +14,6 @@ import (
 	"github.com/newsand/janus/internal/middleware"
 	"github.com/newsand/janus/internal/models"
 	"github.com/pquerna/otp/totp"
-	"golang.org/x/crypto/bcrypt"
 )
 
 func RegisterRoutes(r *gin.RouterGroup) {
@@ -52,10 +52,8 @@ func Verify(c *gin.Context) {
 		return
 	}
 
-	tokenHash := models.HashToken(req.ChallengeToken)
-
 	var challenge models.TwoFAChallenge
-	if err := db.DB().Where("token_hash = ?", tokenHash).First(&challenge).Error; err != nil {
+	if err := db.DB().Where("token_hash IN ?", models.TokenHashCandidates(req.ChallengeToken)).First(&challenge).Error; err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired challenge"})
 		return
 	}
@@ -153,9 +151,12 @@ func Disable(c *gin.Context) {
 	verified := false
 
 	if req.Password != "" && user.PasswordHash != nil {
-		if err := bcrypt.CompareHashAndPassword([]byte(*user.PasswordHash), []byte(req.Password)); err == nil {
-			verified = true
+		ok, _, err := models.CheckPassword(*user.PasswordHash, req.Password)
+		if errors.Is(err, models.ErrPasswordHashBusy) {
+			middleware.RespondServerBusy(c)
+			return
 		}
+		verified = ok
 	}
 
 	if req.Code != "" && user.TwoFASecret != nil {

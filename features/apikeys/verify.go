@@ -32,13 +32,15 @@ type verifiedAPIKey struct {
 	ExpiresAt   *time.Time
 	RevokedAt   *time.Time
 	DisabledAt  *time.Time
+	KeyHash     string
 }
 
 // errInvalidAPIKey is the single 401 for every invalid reason, so callers
 // cannot tell unknown, revoked, expired, disabled-owner or wrong-audience apart.
 var errInvalidAPIKey = errors.New("invalid api key")
 
-// VerifyAPIKey handles POST /v1/api-keys/verify (service key). Read-only.
+// VerifyAPIKey handles POST /v1/api-keys/verify (service key). Read-only,
+// except the one-time upgrade of a valid legacy SHA-256 key to BLAKE3.
 // Errors: 401 invalid api key (unknown, no jns_ prefix, revoked, expired,
 // owner disabled, audience mismatch — identical body) · 400 invalid request
 // (malformed body, key or audience missing) · 401 from ServiceKeyAuth.
@@ -75,9 +77,9 @@ func findValidAPIKey(rawKey, audience string) (*verifiedAPIKey, error) {
 
 	var key verifiedAPIKey
 	err := db.DB().Model(&models.APIKey{}).
-		Select("api_keys.id, api_keys.owner_user_id, api_keys.audience, api_keys.expires_at, api_keys.revoked_at, users.disabled_at").
+		Select("api_keys.id, api_keys.owner_user_id, api_keys.audience, api_keys.expires_at, api_keys.revoked_at, api_keys.key_hash, users.disabled_at").
 		Joins("JOIN users ON users.id = api_keys.owner_user_id").
-		Where("api_keys.key_hash = ?", models.HashToken(rawKey)).
+		Where("api_keys.key_hash IN ?", models.TokenHashCandidates(rawKey)).
 		Take(&key).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, errInvalidAPIKey
@@ -90,5 +92,20 @@ func findValidAPIKey(rawKey, audience string) (*verifiedAPIKey, error) {
 		(key.ExpiresAt != nil && !key.ExpiresAt.After(time.Now())) {
 		return nil, errInvalidAPIKey
 	}
+	if current := models.HashToken(rawKey); key.KeyHash != current {
+		upgradeLegacyKeyHash(key.ID, key.KeyHash, current)
+	}
 	return &key, nil
+}
+
+// upgradeLegacyKeyHash rewrites a valid key matched by its legacy SHA-256 hash
+// as BLAKE3, once (conditional on the old hash). A failure is only logged: the
+// key stays valid through the legacy lookup.
+func upgradeLegacyKeyHash(id, legacyHash, current string) {
+	err := db.DB().Model(&models.APIKey{}).
+		Where("id = ? AND key_hash = ?", id, legacyHash).
+		Updates(map[string]interface{}{"key_hash": current, "hash_alg": models.HashAlgBLAKE3}).Error
+	if err != nil {
+		logger.Warn("API key %s hash upgrade failed: %v", id, err)
+	}
 }

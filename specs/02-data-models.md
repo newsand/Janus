@@ -1,11 +1,11 @@
-Postgres is the source of truth (no Redis). SQL in `migrations/` is the schema source; GORM models in `internal/models/models.go` match it (the Go models do not declare FKs; the SQL does, with `ON DELETE CASCADE`). All primary keys are UUID v4 (GORM `BeforeCreate` assigns one when empty; SQL default `uuid_generate_v4()`). Every opaque token and every API key is stored as SHA-256 hex hash only (`models.HashToken`, 64 chars); raw tokens come from `models.GenerateOpaqueToken()` (32 random bytes, hex, 64 chars). Timestamps are `TIMESTAMP WITH TIME ZONE`.
+Postgres is the source of truth (no Redis). SQL in `migrations/` is the schema source; GORM models in `internal/models/models.go` match it (the Go models do not declare FKs; the SQL does, with `ON DELETE CASCADE`). All primary keys are UUID v4 (GORM `BeforeCreate` assigns one when empty; SQL default `uuid_generate_v4()`). Every opaque token and every API key is stored as BLAKE3-256 hex hash only (`models.HashToken`, 64 chars). Rows written before 2026-11-30 hold SHA-256, read through `models.TokenHashCandidates` during the transition (see `01-architecture.md`, Token hashing); raw tokens come from `models.GenerateOpaqueToken()` (32 random bytes, hex, 64 chars). Timestamps are `TIMESTAMP WITH TIME ZONE`.
 
 ## User (`users`, migration 001)
 | field | type | required | rule |
 |---|---|---|---|
 | id | uuid | yes | opaque UUID v4, nothing encoded in it |
 | email | varchar(255) | yes | unique (+ index); stored as submitted (no lowercasing/normalization); create validates format (`binding: email`), update does not |
-| password_hash | varchar(255) | no | nullable until an invite is accepted or a password is set; bcrypt cost 12; never serialized (`json:"-"`) |
+| password_hash | varchar(255) | no | nullable until an invite is accepted or a password is set; Argon2id PHC string (`$argon2id$v=19$m=19456,t=2,p=1$...`); legacy bcrypt `$2a$`/`$2b$` hashes are accepted and rehashed on the next successful login; never serialized (`json:"-"`) |
 | nome | varchar(255) | yes | never blank: trimmed (`TrimSpace`) on create/update; blank on invite accept -> invite email |
 | telefone | varchar(50) | no | free text |
 | cpf | varchar(14) | no | when non-blank: 11 digits or `000.000.000-00`; else `400 invalid request` / details `cpf invalid` |
@@ -21,7 +21,7 @@ Postgres is the source of truth (no Redis). SQL in `migrations/` is the schema s
 |---|---|---|---|
 | id | uuid | yes | |
 | user_id | uuid | yes | FK `users(id)` cascade, indexed |
-| token_hash | varchar(64) | yes | unique; SHA-256 of the opaque token (32 random bytes hex) |
+| token_hash | varchar(64) | yes | unique; BLAKE3-256 hex of the opaque token (32 random bytes hex); legacy rows SHA-256 |
 | family_id | uuid | yes | indexed; new per login / magic-link consume / 2FA verify; kept on rotation |
 | expires_at | timestamptz | yes | now + `REFRESH_TOKEN_TTL` |
 | revoked_at | timestamptz | no | set on rotation, logout, reset, disable, email change, reuse detection; partial index on active tokens |
@@ -54,7 +54,8 @@ id, user_id (FK cascade, indexed), token_hash (unique), expires_at (now + **5 mi
 | name | varchar(100) | no | nullable label; <= 100 chars (runes) |
 | audience | varchar(100) | yes | product the key belongs to (e.g. `crazy`), 1-100 chars, indexed |
 | audience_type | varchar(20) | yes | default and only accepted value `text`; reserved for a future second audience verification type (TBD: which type) |
-| key_hash | varchar(64) | yes | unique; `HashToken(raw key)`; `json:"-"`, never serialized |
+| key_hash | varchar(64) | yes | unique; `HashToken(raw key)` (BLAKE3-256 hex); `json:"-"`, never serialized |
+| hash_alg | varchar(10) | yes | migration 004; `blake3` for new keys, `sha256` for keys created before 2026-11-30 until their first verify upgrades them; `json:"-"`, never serialized |
 | expires_at | timestamptz | no | `NULL` = never expires |
 | revoked_at | timestamptz | no | |
 | created_at | timestamptz | yes | default `NOW()` |

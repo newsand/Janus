@@ -74,6 +74,8 @@ All settings via environment variables:
 | `APP_BASE_URL` | - | Base URL for invite / magic-link / recover links: `{APP_BASE_URL}/invite`, `/magic-link`, `/password/reset` (required when `MAILER_STUB=false`; falls back to `http://localhost` if unset) |
 | `MAILER_WORKER_INTERVAL` | `2s` | Outbox poll interval (real delivery only) |
 | `MAILER_MAX_ATTEMPTS` | `5` | Max delivery attempts per outbox row |
+| `PASSWORD_HASH_CONCURRENCY` | CPUs available to the process | Simultaneous password hashes/checks (each Argon2id uses 19 MiB) |
+| `PASSWORD_HASH_WAIT` | `2s` | Max wait for a hash slot before answering `503 server busy` |
 
 With `DEV_ENV=true`, startup validation is skipped entirely, including the mailer requirements above (a bad `MAILER_PROVIDER` falls back to `smtp` with a warning). Outside dev mode, `MAILER_STUB=false` requires: for `smtp`, `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS`; for `sendpulse`, `SENDPULSE_USER_ID`, `SENDPULSE_SECRET`; for both, `MAIL_FROM_EMAIL` and `APP_BASE_URL`. `docker-compose.yml` forces `MAILER_STUB=true`.
 
@@ -145,7 +147,7 @@ PATCH  /v1/api-keys/:id          # Rename ({name, audience?}); name is the only 
 POST   /v1/api-keys/verify       # {key, audience} → 200 {valid, key_id, owner_user_id, audience} | 401 invalid api key
 ```
 
-- Format `jns_` + 64 hex chars; only the SHA-256 hash is stored (never the raw key, never logged).
+- Format `jns_` + 64 hex chars; only the BLAKE3 hash is stored (never the raw key, never logged).
 - `expires_in_days`: integer 1..365, or absent/`null` = never expires.
 - `audience` is required; `audience_type` accepts only `"text"` (reserved for a future second type).
 - Verify answers one identical `401 {"error":"invalid api key"}` for unknown, unprefixed, revoked, expired, disabled-owner and wrong-audience keys.
@@ -277,17 +279,21 @@ The server applies `migrations/002_api_keys.sql` on startup and records it in `s
 
 Adds table `api_keys` (`key_hash` unique, `expires_at`/`revoked_at` nullable, `owner_user_id` FK `ON DELETE CASCADE`).
 
+`migrations/004_api_key_hash_alg.sql` adds `api_keys.hash_alg` (`blake3` for new keys, `sha256` for keys created before the hashing change). An old key is converted to BLAKE3 on its first valid verify, and keeps working the whole time. `SELECT count(*) FROM api_keys WHERE hash_alg = 'sha256' AND revoked_at IS NULL` shows how many still use the old hash.
+
 ## Security Notes
 
 - **Secrets at startup**: with `DEV_ENV` unset/`false` (production) the service refuses to start unless `JWT_SECRET` and every `SERVICE_KEYS` entry have at least 45 characters (and `SERVICE_KEYS` is not empty). `DEV_ENV=true` skips the check and logs a warning; it is for local testing only (the bundled `docker-compose.yml` sets it). Generate with e.g. `openssl rand -base64 48`.
 - **JWT Secret**: Use a 45+ character random string in production
 - **Service Keys**: Rotate keys by adding new key, updating consumers, then removing old key. Constant-time comparison used.
-- **Refresh Tokens**: Stored as SHA-256 hashes. Rotation on each use. Reuse detection revokes entire family (atomic check prevents TOCTOU).
-- **API Keys**: Stored as SHA-256 hashes only; the raw `jns_` key is shown once at creation. Verify leaks no reason (single `401 invalid api key`). All `/v1/api-keys` routes require a service key.
-- **Passwords**: bcrypt cost 12
+- **Refresh Tokens**: Stored as BLAKE3 hashes. Rotation on each use. Reuse detection revokes entire family (atomic check prevents TOCTOU).
+- **API Keys**: Stored as BLAKE3 hashes only; the raw `jns_` key is shown once at creation. Verify leaks no reason (single `401 invalid api key`). All `/v1/api-keys` routes require a service key.
+- **Passwords**: Argon2id (19 MiB, 2 iterations, 1 thread: OWASP minimum), stored as a PHC string (`$argon2id$v=19$m=19456,t=2,p=1$...`). Old bcrypt hashes still work and are rehashed to Argon2id on the user's next successful login. No 72-byte password limit.
+- **Password-hash limiter**: at most `PASSWORD_HASH_CONCURRENCY` hashes run at once. A request that waits longer than `PASSWORD_HASH_WAIT` gets `503 {"error":"server busy"}` with `Retry-After: 1` (login, `POST /users` with a password, invite accept, password reset, 2FA disable). A login burst can no longer slow down the rest of the service.
+- **Token and key hashing**: opaque tokens (refresh, invite, magic link, recover, 2FA challenge), API keys and service keys are hashed with BLAKE3. Tokens issued before the switch are still accepted until they expire.
 - **Rate Limiting**: In-memory, per client IP and path, on `/v1/auth/*`, `/v1/password/*` and `POST /v1/invites/accept`. Configure via `RATE_LIMIT_*` vars. **Note:** In-memory counters do not sync across replicas. For multi-replica deployments, implement Redis/DB-backed rate limiting or use an API gateway.
 - **Account Lockout**: In-memory, login only, keyed by the email as submitted. Configure via `LOCKOUT_*` vars. Same multi-replica caveat as rate limiting.
-- **Login failures**: One failure for everything — unknown email, no password set, wrong password and disabled account all return `401 {"error":"invalid credentials"}` with exactly one bcrypt comparison each (dummy hash when none exists). Wrong password counts toward lockout (disabled accounts included); a correct password on a disabled account issues no token and does not touch the lockout. There is no `account disabled` response.
+- **Login failures**: One failure for everything — unknown email, no password set, wrong password and disabled account all return `401 {"error":"invalid credentials"}` with exactly one password-hash check each (Argon2id dummy hash when none exists). Wrong password counts toward lockout (disabled accounts included); a correct password on a disabled account issues no token and does not touch the lockout. There is no `account disabled` response.
 - **Session revocation via service key**: `PATCH /users/:id` revokes all of the user's refresh tokens immediately when `disabled_at` is set (security block) **or** when `email` changes. Other fields (`nome`, `telefone`, `cpf`) revoke nothing. There is no standalone "revoke sessions" endpoint — the block is the mechanism.
 - **Soft-disable**: When a user is disabled via `PATCH /users/:id`, all refresh tokens are revoked immediately. However, existing **access JWTs remain valid until their TTL** (~15 min). Middleware does not re-check `disabled_at` on every request.
 

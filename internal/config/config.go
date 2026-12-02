@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -76,7 +77,7 @@ func Load() *Config {
 		MailerWorkerInterval: getDurationEnv("MAILER_WORKER_INTERVAL", 2*time.Second),
 		MailerMaxAttempts:    getIntEnv("MAILER_MAX_ATTEMPTS", 5),
 		DevEnv:               getBoolEnv("DEV_ENV", false),
-		Version:              "alfa",
+		Version:              getEnv("VERSION", "1.2.0"),
 	}
 
 	return cfg
@@ -191,4 +192,21 @@ func parseServiceKeys(s string) []string {
 		}
 	}
 	return result
+}
+
+// PasswordHashConcurrency is PASSWORD_HASH_CONCURRENCY: how many password
+// hashes/checks may run at once. Default (and any value <= 0) is GOMAXPROCS,
+// which Go derives from the container CPU limit. Read here rather than kept in
+// Config so the Config shape stays as pinned by the characterization tests.
+func PasswordHashConcurrency() int {
+	if n := getIntEnv("PASSWORD_HASH_CONCURRENCY", 0); n > 0 {
+		return n
+	}
+	return runtime.GOMAXPROCS(0)
+}
+
+// PasswordHashWait is PASSWORD_HASH_WAIT: how long a request waits for a
+// password-hash slot before the handler answers 503 server busy. Default 2s.
+func PasswordHashWait() time.Duration {
+	return getDurationEnv("PASSWORD_HASH_WAIT", 2*time.Second)
 }

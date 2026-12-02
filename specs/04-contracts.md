@@ -5,6 +5,7 @@ Prefix `/v1` on every route; `GET /health` is also mounted without prefix. Conte
 - Service-key routes: same two header errors; wrong key -> `401 {"error":"invalid service key"}` (+ warning with client IP, key never logged).
 - Rate-limited routes (`/auth/*` incl. `/auth/2fa/verify`, `/password/*`, `POST /invites/accept`): over limit -> `429 {"error":"rate limit exceeded"}`.
 - Unexpected DB/internal failure -> `500 {"error":"internal error"}`.
+- Endpoints that hash or check a password (login, `POST /users` with a password, `POST /invites/accept`, `POST /password/reset`, `POST /me/2fa/disable` with a password): password-hash limiter full for `PASSWORD_HASH_WAIT` -> `503 {"error":"server busy"}` with header `Retry-After: 1`. Nothing is written and the login lockout is unchanged.
 - The service never redirects a browser.
 
 ## Endpoint index
@@ -41,7 +42,7 @@ GET /health -> HealthCheck
 POST /auth/login -> Login
 Request: { email: string(valid email), password: string }
 200: { access_token, refresh_token, token_type: "Bearer", expires_in: int }  |  { requires_2fa: true, challenge_token }
-400: { error: "invalid request" } · 401: { error: "invalid credentials" } · 429: { error: "account temporarily locked" } | { error: "rate limit exceeded" }
+400: { error: "invalid request" } · 401: { error: "invalid credentials" } · 429: { error: "account temporarily locked" } | { error: "rate limit exceeded" } · 503: { error: "server busy" }
 Idempotency: n/a (failed attempts counted per submitted email).
 
 POST /auth/refresh -> Refresh
@@ -72,7 +73,7 @@ Request: { email: string, subject: string(max 200), body: string(max 10000, must
 
 POST /password/reset -> Reset
 Request: { token: string, new_password: string(min 8) }
-200: { message: "password reset successful" } · 400: { error: "invalid request", details: string } · 401: { error: "invalid or expired token" } · 500
+200: { message: "password reset successful" } · 400: { error: "invalid request", details: string } · 401: { error: "invalid or expired token" } · 500 · 503: { error: "server busy" }
 Effect: all refresh tokens of the user revoked; token consumed.
 
 ## twofa
@@ -87,13 +88,13 @@ Request: {} (setup) | { code: string } (confirm)
 
 POST /me/2fa/disable -> Disable (JWT)
 Request: { password?: string, code?: string } (at least one, at least one must verify)
-200: { message: "2FA disabled" } · 400: { error: "password or code required" } | { error: "2FA not enabled" } · 401: { error: "invalid credentials" } · 500
+200: { message: "2FA disabled" } · 400: { error: "password or code required" } | { error: "2FA not enabled" } · 401: { error: "invalid credentials" } · 500 · 503: { error: "server busy" }
 
 ## users
 POST /users -> CreateUser (service key)
 Request: { email: string(valid), nome: string, password?: string(min 8), telefone?: string, cpf?: string(11 digits | 000.000.000-00) }
 201: { id, email, nome, created_at }
-400: { error: "invalid request", details } | { error: "password must be at least 8 characters" } · 409: { error: "email already exists" } · 500
+400: { error: "invalid request", details } | { error: "password must be at least 8 characters" } · 409: { error: "email already exists" } · 500 · 503: { error: "server busy" } (only with a password)
 
 GET /users?page=N -> ListUsers (service key)
 200: { users: [{ id, email, nome, telefone, cpf, "2fa_enabled", created_at, updated_at, disabled_at }], page, page_size: 100, total, total_pages }
@@ -113,7 +114,7 @@ Request: { email: string(valid), subject: string(max 200), body: string(max 1000
 
 POST /invites/accept -> AcceptInvite
 Request: { token: string, password: string(min 8), nome?: string }
-200: { message: "account activated", user_id } · 400: { error: "invalid request", details } · 401: { error: "invalid or expired invite" } · 409: { error: "account already exists" } · 500
+200: { message: "account activated", user_id } · 400: { error: "invalid request", details } · 401: { error: "invalid or expired invite" } · 409: { error: "account already exists" } · 500 · 503: { error: "server busy" }
 
 ## api-keys (service key on all)
 POST /api-keys -> CreateAPIKey

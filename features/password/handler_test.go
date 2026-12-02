@@ -158,7 +158,11 @@ func passwordMatches(t *testing.T, userID, password string) bool {
 	if err := db.DB().First(&user, "id = ?", userID).Error; err != nil {
 		t.Fatalf("failed to reload user: %v", err)
 	}
-	return user.PasswordHash != nil && bcrypt.CompareHashAndPassword([]byte(*user.PasswordHash), []byte(password)) == nil
+	if user.PasswordHash == nil {
+		return false
+	}
+	ok, _, err := models.CheckPassword(*user.PasswordHash, password)
+	return err == nil && ok
 }
 
 func assertResponse(t *testing.T, w *httptest.ResponseRecorder, wantCode int, wantBody string) {

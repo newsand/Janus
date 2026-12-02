@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -16,7 +15,6 @@ import (
 	"github.com/newsand/janus/internal/mailer"
 	"github.com/newsand/janus/internal/middleware"
 	"github.com/newsand/janus/internal/models"
-	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -58,25 +56,6 @@ type MagicLinkConsumeRequest struct {
 	Token string `json:"token" binding:"required"`
 }
 
-// dummyHashCost must match users.BcryptCost (not imported: users' tests import auth).
-const dummyHashCost = 12
-
-var (
-	dummyHashOnce sync.Once
-	dummyHash     string
-)
-
-// dummyPasswordHash is a bcrypt hash (same cost as real passwords) that no
-// password matches, computed once. Login compares against it when there is
-// no real hash so every failure path costs the same.
-func dummyPasswordHash() string {
-	dummyHashOnce.Do(func() {
-		h, _ := bcrypt.GenerateFromPassword([]byte(models.GenerateOpaqueToken()), dummyHashCost)
-		dummyHash = string(h)
-	})
-	return dummyHash
-}
-
 func Login(c *gin.Context) {
 	var req LoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -92,19 +71,24 @@ func Login(c *gin.Context) {
 
 	// One authentication failure, one response: unknown email, no password
 	// set, wrong password and disabled account all answer 401 "invalid
-	// credentials" and always spend exactly one bcrypt comparison (a dummy
-	// hash stands in when there is no real one), so neither the body nor the
-	// timing says which case it was.
+	// credentials" and always spend exactly one password-hash check (an
+	// Argon2id dummy hash stands in when there is no real one), so neither the
+	// body nor the timing says which case it was.
 	var user models.User
 	found := db.DB().Where("email = ?", req.Email).First(&user).Error == nil
 
-	hash := dummyPasswordHash()
+	hash := models.DummyPasswordHash()
 	if found && user.PasswordHash != nil {
 		hash = *user.PasswordHash
 	}
-	passwordErr := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password))
+	passwordOK, needsRehash, err := models.CheckPassword(hash, req.Password)
+	if errors.Is(err, models.ErrPasswordHashBusy) {
+		// Before the outcome is known: identical for every email, lockout untouched.
+		middleware.RespondServerBusy(c)
+		return
+	}
 
-	if !found || user.PasswordHash == nil || passwordErr != nil {
+	if !found || user.PasswordHash == nil || !passwordOK {
 		middleware.RecordFailedAttempt(lockoutKey)
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credentials"})
 		return
@@ -119,7 +103,27 @@ func Login(c *gin.Context) {
 
 	middleware.ClearLockout(lockoutKey)
 
+	if needsRehash {
+		rehashPassword(user.ID, hash, req.Password)
+	}
+
 	respondAuthenticated(c, user)
+}
+
+// rehashPassword moves a correct password to the current Argon2id parameters
+// (legacy bcrypt or older parameters). Best effort: a busy limiter or a failed
+// update is logged and the login still succeeds; the next login retries.
+func rehashPassword(userID, oldHash, password string) {
+	newHash, err := models.HashPassword(password)
+	if err != nil {
+		logger.Warn("Password rehash skipped for user %s: %v", userID, err)
+		return
+	}
+	if err := db.DB().Model(&models.User{}).
+		Where("id = ? AND password_hash = ?", userID, oldHash).
+		Update("password_hash", newHash).Error; err != nil {
+		logger.Warn("Password rehash failed for user %s: %v", userID, err)
+	}
 }
 
 type refreshRow struct {
@@ -138,13 +142,13 @@ func Refresh(c *gin.Context) {
 		return
 	}
 
-	tokenHash := models.HashToken(req.RefreshToken)
+	tokenHashes := models.TokenHashCandidates(req.RefreshToken)
 	var (
 		tokens   gin.H
 		decision string
 	)
 	err := db.DB().Transaction(func(tx *gorm.DB) error {
-		row, found, err := lockRefresh(tx, tokenHash)
+		row, found, err := lockRefresh(tx, tokenHashes)
 		if err != nil {
 			return err
 		}
@@ -211,11 +215,11 @@ func Refresh(c *gin.Context) {
 	}
 }
 
-func lockRefresh(tx *gorm.DB, tokenHash string) (refreshRow, bool, error) {
+func lockRefresh(tx *gorm.DB, tokenHashes []string) (refreshRow, bool, error) {
 	q := tx.Table("refresh_tokens AS rt").
 		Select("rt.id, rt.user_id, rt.family_id, rt.expires_at, rt.revoked_at, u.disabled_at").
 		Joins("INNER JOIN users AS u ON u.id = rt.user_id").
-		Where("rt.token_hash = ?", tokenHash)
+		Where("rt.token_hash IN ?", tokenHashes)
 	if tx.Dialector.Name() == "postgres" {
 		q = q.Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "rt"}})
 	}
@@ -310,10 +314,8 @@ func ConsumeMagicLink(c *gin.Context) {
 		return
 	}
 
-	tokenHash := models.HashToken(req.Token)
-
 	var magic models.MagicToken
-	if err := db.DB().Where("token_hash = ?", tokenHash).First(&magic).Error; err != nil {
+	if err := db.DB().Where("token_hash IN ?", models.TokenHashCandidates(req.Token)).First(&magic).Error; err != nil {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid or expired token"})
 		return
 	}
@@ -334,7 +336,6 @@ func ConsumeMagicLink(c *gin.Context) {
 
 	respondAuthenticated(c, user)
 }
-
 
 // respondAuthenticated finishes a first-factor login: users with 2FA get a
 // challenge token instead of a session.

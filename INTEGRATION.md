@@ -154,9 +154,11 @@ HTTP/1.1 200 OK
 |------|------|-------|
 | 400 | `{"error": "invalid request"}` | JSON malformado ou campos ausentes |
 | 401 | `{"error": "invalid credentials"}` | Email não existe, senha incorreta, ou conta sem senha definida |
-| 401 | `{"error": "account disabled"}` | Conta desabilitada pelo admin |
 | 429 | `{"error": "account temporarily locked"}` | Muitas tentativas falhas (lockout) |
 | 500 | `{"error": "internal error"}` | Erro interno |
+| 503 | `{"error": "server busy"}` | Fila de hash de senha cheia; header `Retry-After: 1`. Tente de novo depois do intervalo. Não conta tentativa para o lockout |
+
+Conta desabilitada também responde `401 invalid credentials`: não existe resposta `account disabled`.
 
 ### Diagrama de Sequência
 
@@ -634,9 +636,8 @@ HTTP/1.1 200 OK
 | HTTP | Body | Causa |
 |------|------|-------|
 | 400 | `{"error": "invalid request"}` | JSON malformado ou campo ausente |
-| 401 | `{"error": "invalid refresh token"}` | Token não encontrado, já usado, ou reuse detectado |
+| 401 | `{"error": "invalid refresh token"}` | Token não encontrado, já usado, reuse detectado, ou usuário desabilitado |
 | 401 | `{"error": "refresh token expired"}` | TTL expirado (14 dias) |
-| 401 | `{"error": "account disabled"}` | Usuário foi desabilitado após login |
 | 500 | `{"error": "internal error"}` | Erro interno |
 
 ---
@@ -793,6 +794,7 @@ HTTP/1.1 200 OK
 | 400 | `{"error": "invalid request", "details": "..."}` | JSON malformado ou senha < 8 chars |
 | 401 | `{"error": "invalid or expired token"}` | Token não encontrado, já usado, ou expirado (TTL: 1h) |
 | 500 | `{"error": "internal error"}` | Erro interno |
+| 503 | `{"error": "server busy"}` | Fila de hash de senha cheia (`Retry-After: 1`); o token não é consumido, pode tentar de novo |
 
 ---
 
@@ -857,6 +859,7 @@ HTTP/1.1 200 OK
 | 401 | `{"error": "invalid or expired invite"}` | Token não encontrado, já usado, ou expirado (TTL: 7 dias) |
 | 409 | `{"error": "account already exists"}` | Conta já existe com senha definida |
 | 500 | `{"error": "internal error"}` | Erro interno |
+| 503 | `{"error": "server busy"}` | Fila de hash de senha cheia (`Retry-After: 1`); o convite não é consumido, pode tentar de novo |
 
 Erros típicos ao **criar** invite: `401` (service key), `400` (request), `422` (sem `{{link}}`), `500` (DB/enqueue).
 
@@ -1055,7 +1058,7 @@ API key é a credencial que um **sistema terceiro** usa para chamar o **backend 
 
 Regras:
 
-- A chave crua (`jns_` + 64 hex) aparece **uma única vez**, no `201` do create. O Janus guarda só o hash SHA-256; o produto também não deve guardar nem logar a chave crua.
+- A chave crua (`jns_` + 64 hex) aparece **uma única vez**, no `201` do create. O Janus guarda só o hash BLAKE3; o produto também não deve guardar nem logar a chave crua.
 - `expires_in_days` ausente/`null` = nunca expira; fora de `1..365` → `400 expires_in_days must be between 1 and 365`.
 - `audience_type` só aceita `"text"` (reservado para um 2º tipo de verificação futuro).
 - Verify responde um `401 {"error":"invalid api key"}` **idêntico** para chave desconhecida, sem prefixo `jns_`, revogada, expirada, dono desabilitado ou audience diferente — não tente distinguir o motivo.
@@ -1086,7 +1089,7 @@ Quando um admin desabilita um usuário via `PATCH /v1/users/:id` com `disabled_a
 
 | Token | Comportamento |
 |-------|---------------|
-| `refresh_token` | **Revogado imediatamente** — qualquer tentativa de refresh retorna 401 `account disabled` |
+| `refresh_token` | **Revogado imediatamente** — qualquer tentativa de refresh retorna 401 `invalid refresh token` |
 | `access_token` | **Permanece válido até TTL** (~15 min) — o middleware não re-verifica `disabled_at` a cada request |
 
 ### Implicações para o Cliente
@@ -1113,9 +1116,8 @@ Quando um admin desabilita um usuário via `PATCH /v1/users/:id` com `disabled_a
 | `invalid token` | Qualquer com JWT | JWT inválido, expirado, ou assinatura incorreta |
 | `invalid service key` | CRUD / invites / magic-link / forgot | Service key não reconhecida |
 | (422) `body must contain {{link}}` | invites / magic-link / forgot | Template do produto sem placeholder |
-| `invalid credentials` | Login, 2FA disable | Email/senha incorretos |
-| `account disabled` | Login, Refresh | Conta desabilitada |
-| `invalid refresh token` | Refresh | Token não encontrado ou já usado |
+| `invalid credentials` | Login, 2FA disable | Email/senha incorretos, conta sem senha ou conta desabilitada |
+| `invalid refresh token` | Refresh | Token não encontrado, já usado, ou usuário desabilitado |
 | `refresh token expired` | Refresh | TTL expirado |
 | `invalid or expired token` | Magic consume, Reset | Token one-shot inválido/expirado/usado |
 | `invalid or expired challenge` | 2FA verify | Challenge expirado (5 min) |
@@ -1148,6 +1150,7 @@ Quando um admin desabilita um usuário via `PATCH /v1/users/:id` com `disabled_a
 | 404 | `user not found` | ID de usuário não existe |
 | 429 | `account temporarily locked` | Lockout por tentativas falhas |
 | 500 | `internal error` | Erro interno do servidor |
+| 503 | `server busy` | Fila de hash de senha cheia, só em login, `POST /v1/users` com senha, accept de convite, reset de senha e desligar 2FA com senha. Vem com `Retry-After: 1`: espere e tente de novo, não trate como erro de credencial |
 
 ---
 

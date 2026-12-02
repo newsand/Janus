@@ -15,11 +15,8 @@ import (
 	"github.com/newsand/janus/internal/mailer"
 	"github.com/newsand/janus/internal/middleware"
 	"github.com/newsand/janus/internal/models"
-	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 )
-
-const BcryptCost = 12
 
 var g_CPFPattern = regexp.MustCompile(`^(\d{11}|\d{3}\.\d{3}\.\d{3}-\d{2})$`)
 
@@ -60,11 +57,28 @@ func findUserOr404(c *gin.Context, id string) (models.User, bool) {
 	return user, true
 }
 
+// HashPasswordOrRespond hashes password with models.HashPassword. On failure
+// it writes the response (503 server busy when the limiter is full, else 500)
+// and returns false. Used by CreateUser, AcceptInvite and password.Reset.
+func HashPasswordOrRespond(c *gin.Context, password string) (string, bool) {
+	hash, err := models.HashPassword(password)
+	if errors.Is(err, models.ErrPasswordHashBusy) {
+		middleware.RespondServerBusy(c)
+		return "", false
+	}
+	if err != nil {
+		logger.Error("Failed to hash password: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		return "", false
+	}
+	return hash, true
+}
+
 // FindUsableToken loads into dst the single-use token row whose hash matches
 // rawToken. A missing row and a spent one (isSpent, evaluated only after the
 // row loads) both answer the same 401 so callers cannot tell them apart.
 func FindUsableToken(c *gin.Context, rawToken string, dst interface{}, isSpent func() bool, invalidMsg string) bool {
-	err := db.DB().Where("token_hash = ?", models.HashToken(rawToken)).First(dst).Error
+	err := db.DB().Where("token_hash IN ?", models.TokenHashCandidates(rawToken)).First(dst).Error
 	if err != nil || isSpent() {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": invalidMsg})
 		return false
@@ -136,13 +150,10 @@ func CreateUser(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "password must be at least 8 characters"})
 			return
 		}
-		hash, err := bcrypt.GenerateFromPassword([]byte(*req.Password), BcryptCost)
-		if err != nil {
-			logger.Error("Failed to hash password: %v", err)
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+		h, ok := HashPasswordOrRespond(c, *req.Password)
+		if !ok {
 			return
 		}
-		h := string(hash)
 		user.PasswordHash = &h
 	}
 
@@ -384,10 +395,8 @@ func AcceptInvite(c *gin.Context) {
 		return
 	}
 
-	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), BcryptCost)
-	if err != nil {
-		logger.Error("Failed to hash password: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
+	passwordHash, ok := HashPasswordOrRespond(c, req.Password)
+	if !ok {
 		return
 	}
 
@@ -397,7 +406,6 @@ func AcceptInvite(c *gin.Context) {
 	}
 
 	var userID string
-	passwordHash := string(hash)
 
 	if userExists {
 		userID = existingUser.ID

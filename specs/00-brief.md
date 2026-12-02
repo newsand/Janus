@@ -10,12 +10,12 @@ Repo: https://github.com/newsand/janus (the local checkout can be behind `origin
 ## Roots
 | root | path | role | stack (fixa) |
 |---|---|---|---|
-| api | . | backend | Go 1.26, Gin v1.12, GORM v1.31 (Postgres driver; SQLite driver in tests), `golang-jwt/jwt/v5`, `pquerna/otp` (TOTP), `google/uuid`, `golang.org/x/crypto/bcrypt`, Postgres 16 |
+| api | . | backend | Go 1.26, Gin v1.12, GORM v1.31 (Postgres driver; SQLite driver in tests), `golang-jwt/jwt/v5`, `pquerna/otp` (TOTP), `google/uuid`, `golang.org/x/crypto/argon2` (passwords), `golang.org/x/crypto/bcrypt` (verify of legacy hashes only, during the transition), `github.com/zeebo/blake3` (token hashing), Postgres 16 |
 
 Single root, no web root: no `07-ui.md`.
 
 ## Libraries already decided
-- api: Gin, GORM Active Record, `golang-jwt/jwt/v5` (HS256), `pquerna/otp/totp`, bcrypt cost 12, `google/uuid`. No logging library (own `internal/logger`). No new dependency without a spec change.
+- api: Gin, GORM Active Record, `golang-jwt/jwt/v5` (HS256), `pquerna/otp/totp`, Argon2id for passwords (`golang.org/x/crypto/argon2`; bcrypt kept only to verify legacy hashes), BLAKE3 for opaque tokens, API keys and service keys (`github.com/zeebo/blake3`, the only dependency added by the 2026-11-30 hashing change), `google/uuid`. No logging library (own `internal/logger`). No new dependency without a spec change.
 - Deploy: Nixpacks (`nixpacks.toml`, `go build -ldflags='-w -s' -o server .`, `CGO_ENABLED=0`, start `./server`) or `Dockerfile` (`golang:1.26-alpine` builder, `alpine:3.19` runtime).
 - Local/test: `docker-compose.yml` = app + `postgres:16-alpine`; `go test ./...` uses in-memory SQLite (no Postgres needed).
 
