@@ -64,7 +64,7 @@ Unparseable values silently fall back to the default. Any new env var read in co
 
 ## Definition of Done
 - Every task: Red handoff in workspace `specs/tdd/T{id}.md` -> Green -> Verify green (tests + gate); tests registered.
-- `docker compose up` starts app + Postgres and `/health` returns version `alfa`; every endpoint of 04-contracts matches its handler.
+- `docker compose up` starts app + Postgres and `/health` returns version `1.2.0` (env `VERSION` overrides); every endpoint of 04-contracts matches its handler.
 - No forbidden folders or layers; features only.
 - Shared path touched (`internal/middleware`, `internal/models`, `internal/config`) -> regression on all features.
 

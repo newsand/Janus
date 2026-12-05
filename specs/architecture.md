@@ -39,7 +39,7 @@ Cross-cutting code lives in `internal/middleware` (`JWTAuth`, `ServiceKeyAuth`, 
 
 ## 5. Runtime
 
-- On startup the version is logged; `GET /health` and `GET /v1/health` return liveness, the DB check and `version` (`alfa`).
+- On startup the version is logged; `GET /health` and `GET /v1/health` return liveness, the DB check and `version` (env `VERSION`, default `1.2.0`).
 - Environment: `PORT`, `DATABASE_URL`, `LOG_LEVEL`, `DEV_ENV`, `JWT_SECRET`, `SERVICE_KEYS`, token TTLs, rate limit and lockout settings, and the mailer settings (`MAILER_STUB`, `MAILER_PROVIDER`, `SMTP_*`, `SENDPULSE_*`, `MAIL_FROM_*`, `APP_BASE_URL`, `MAILER_WORKER_INTERVAL`, `MAILER_MAX_ATTEMPTS`). Defaults and the table of each variable are in `README.md`; validation rules are in [`auth.md`](auth.md) §13.
 - **Secrets at startup:** with `DEV_ENV=true` nothing is enforced; with `DEV_ENV` unset/empty/`false` (the default is production) the service does not start if `JWT_SECRET` has fewer than 45 characters or `SERVICE_KEYS` is empty or has any key under 45 characters.
 - Migrations: the SQL files in `migrations/` are embedded and applied on every boot (tracked in `schema_migrations`). Prepared statements are enabled only after that returns (`db.EnablePreparedStatements`). They stay off during migrations.
@@ -57,7 +57,7 @@ Cross-cutting code lives in `internal/middleware` (`JWTAuth`, `ServiceKeyAuth`, 
 
 ## 7. Definition of done
 
-- `docker compose up` starts app + Postgres; `/health` returns version `alfa`.
+- `docker compose up` starts app + Postgres; `/health` returns version `1.2.0` (env `VERSION` overrides).
 - Login, refresh, logout, recovery, magic link, invite and CRUD match [`auth.md`](auth.md).
 - No forbidden folders or layers; features only.
 

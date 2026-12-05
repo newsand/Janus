@@ -109,8 +109,8 @@ Only named functions inside a feature or the existing `internal/*` packages; not
 Leveled colored logger (`LOG_LEVEL`: debug/info/warn/error, default info). `requestLogger` logs `METHOD path status` at debug only. Invalid service keys log a warning with the client IP (never the key). Never log passwords, raw tokens, API keys or TOTP secrets (exception: with `MAILER_STUB=true` the stub deliberately logs invite, magic-link and recovery tokens to the console, dev only).
 
 ## Runtime
-- Startup logs the version (`alfa`, hard-coded in `config.Load`).
-- Environment variables (all read in `internal/config`): `PORT`, `DATABASE_URL`, `LOG_LEVEL`, `DEV_ENV`, `JWT_SECRET`, `SERVICE_KEYS`, the TTL and rate-limit variables, and the mailer set (`MAILER_STUB`, `MAILER_PROVIDER`, SMTP, SendPulse, `MAIL_FROM_*`, `APP_BASE_URL`, `MAILER_WORKER_INTERVAL`, `MAILER_MAX_ATTEMPTS`), and `PASSWORD_HASH_CONCURRENCY`, `PASSWORD_HASH_WAIT`. Defaults are in `05-non-negotiables.md` and `.env.example`. An unparseable duration/int/bool silently falls back to the default.
+- Startup logs the version: env `VERSION`, default `1.2.0` (in `config.Load`).
+- Environment variables (all read in `internal/config`): `PORT`, `DATABASE_URL`, `LOG_LEVEL`, `DEV_ENV`, `JWT_SECRET`, `SERVICE_KEYS`, the TTL and rate-limit variables, and the mailer set (`MAILER_STUB`, `MAILER_PROVIDER`, SMTP, SendPulse, `MAIL_FROM_*`, `APP_BASE_URL`, `MAILER_WORKER_INTERVAL`, `MAILER_MAX_ATTEMPTS`), `PASSWORD_HASH_CONCURRENCY`, `PASSWORD_HASH_WAIT`, and `VERSION`. Defaults are in `05-non-negotiables.md` and `.env.example`. An unparseable duration/int/bool silently falls back to the default.
 - DB pool: max open 25, max idle 5, conn lifetime 1h, idle 30m; ping at startup (fatal on failure).
 - Compose: app + `postgres:16-alpine` (host port 5433; the app applies `migrations/` on start, Postgres does not), `MAILER_STUB=true`, `DEV_ENV` default `true`, `SERVICE_KEYS` default `key1,key2`.
 

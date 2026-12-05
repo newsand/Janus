@@ -36,7 +36,7 @@ Prefix `/v1` on every route; `GET /health` is also mounted without prefix. Conte
 
 ## health
 GET /health -> HealthCheck
-200: { "status": "ok", "version": "alfa", "database": "ok" | "error" }
+200: { "status": "ok", "version": "1.2.0", "database": "ok" | "error" }   (version = env VERSION, default 1.2.0)
 
 ## auth
 POST /auth/login -> Login
