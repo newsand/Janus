@@ -262,7 +262,7 @@ Public unless stated. Prefix `/v1`; `GET /health` is also mounted without prefix
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| GET | `/health` | — | `{"status":"ok","version":"alfa","database":"ok\|error"}` |
+| GET | `/health` | — | `{"status":"ok","version":"1.2.0","database":"ok\|error"}` (version = env `VERSION`, default `1.2.0`) |
 | POST | `/auth/login` | — | §5 |
 | POST | `/auth/refresh` | — | §4 |
 | POST | `/auth/logout` | JWT | revokes all the user's refresh tokens → `{"message":"logged out"}` |

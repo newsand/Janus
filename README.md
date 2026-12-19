@@ -37,7 +37,7 @@ docker compose up -d
 
 # Verify
 curl http://localhost:8080/health
-# {"database":"ok","status":"ok","version":"alfa"}
+# {"database":"ok","status":"ok","version":"1.2.0"}
 ```
 
 ## Configuration
@@ -76,6 +76,7 @@ All settings via environment variables:
 | `MAILER_MAX_ATTEMPTS` | `5` | Max delivery attempts per outbox row |
 | `PASSWORD_HASH_CONCURRENCY` | CPUs available to the process | Simultaneous password hashes/checks (each Argon2id uses 19 MiB) |
 | `PASSWORD_HASH_WAIT` | `2s` | Max wait for a hash slot before answering `503 server busy` |
+| `VERSION` | `1.2.0` | Version logged at startup and returned by `/health` |
 
 With `DEV_ENV=true`, startup validation is skipped entirely, including the mailer requirements above (a bad `MAILER_PROVIDER` falls back to `smtp` with a warning). Outside dev mode, `MAILER_STUB=false` requires: for `smtp`, `SMTP_HOST`, `SMTP_USER`, `SMTP_PASS`; for `sendpulse`, `SENDPULSE_USER_ID`, `SENDPULSE_SECRET`; for both, `MAIL_FROM_EMAIL` and `APP_BASE_URL`. `docker-compose.yml` forces `MAILER_STUB=true`.
 
@@ -92,7 +93,7 @@ GET /health
 GET /v1/health
 ```
 
-Returns `{"status":"ok","version":"alfa","database":"ok"}`.
+Returns `{"status":"ok","version":"1.2.0","database":"ok"}` (version from `VERSION`, default `1.2.0`).
 
 ### Authentication
 

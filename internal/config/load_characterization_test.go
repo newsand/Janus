@@ -20,6 +20,7 @@ var configEnvKeys = []string{
 	"SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASS",
 	"SENDPULSE_USER_ID", "SENDPULSE_SECRET", "MAIL_FROM_NAME", "MAIL_FROM_EMAIL",
 	"APP_BASE_URL", "MAILER_WORKER_INTERVAL", "MAILER_MAX_ATTEMPTS", "DEV_ENV",
+	"VERSION",
 }
 
 // isolateConfig clears every env var Load reads (empty = unset for getEnv)
@@ -61,7 +62,7 @@ func TestT30LoadDefaultsWhenEnvEmpty(t *testing.T) {
 		MailerWorkerInterval: 2 * time.Second,
 		MailerMaxAttempts:    5,
 		DevEnv:               false,
-		Version:              "alfa",
+		Version:              "1.2.0",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("defaults:\n got  %+v\n want %+v", got, want)
@@ -96,6 +97,7 @@ func TestT30LoadReadsValidEnvValues(t *testing.T) {
 	t.Setenv("LOCKOUT_DURATION", "1h30m")
 	t.Setenv("MAILER_STUB", "false")
 	t.Setenv("DEV_ENV", "true")
+	t.Setenv("VERSION", "9.9.9")
 
 	got := Load()
 
@@ -121,7 +123,7 @@ func TestT30LoadReadsValidEnvValues(t *testing.T) {
 		MailerWorkerInterval: 2 * time.Second,
 		MailerMaxAttempts:    5,
 		DevEnv:               true,
-		Version:              "alfa",
+		Version:              "9.9.9",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("env values:\n got  %+v\n want %+v", got, want)
